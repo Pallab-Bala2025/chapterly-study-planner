@@ -33,6 +33,27 @@ const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '
 let state = null, filter = 'all', editing = null, deleting = null, planRevision = null, importController = null;
 let stageFilter = '', layout = 'list';
 try { layout = localStorage.getItem('chapterly-layout') === 'cards' ? 'cards' : 'list'; } catch {}
+let lastSubject = 'General';
+try { const saved = localStorage.getItem('chapterly-subject')?.trim(); if (saved && saved.length <= 50) lastSubject = saved; } catch {}
+function rememberSubject(subject) {
+  lastSubject = state?.chapters.find(c => c.subject.toLowerCase() === subject.trim().toLowerCase())?.subject || subject.trim();
+  try { localStorage.setItem('chapterly-subject', lastSubject); } catch {}
+}
+function refreshSubjectPicker(select, input, selected = select.value) {
+  const subjects = new Map();
+  for (const name of [...(state?.chapters.map(c => c.subject) || []), 'General', lastSubject, selected].filter(Boolean)) {
+    if (!subjects.has(name.toLowerCase())) subjects.set(name.toLowerCase(), name);
+  }
+  select.innerHTML = [...subjects.values()].sort((a,b) => a.localeCompare(b)).map(name => `<option value="${escape(name)}">${escape(name)}</option>`).join('') + '<option value="">+ Add a new subject…</option>';
+  select.value = subjects.get(selected.toLowerCase()) || '';
+  input.closest('label').hidden = select.value !== '';
+  input.disabled = select.value !== '';
+  input.required = select.value === '';
+}
+function chosenSubject(select, input) { return (select.value || input.value).trim(); }
+function subjectColor(name) {
+  return [...name.toLowerCase()].reduce((color, letter) => (color * 31 + letter.codePointAt(0)) % 6, 0);
+}
 const collapsedSubjects = new Set();
 const stageIcons = { reading:'book', learning:'brain', revision:'repeat', test:'check-circle' };
 const label = value => value[0].toUpperCase() + value.slice(1);
@@ -79,7 +100,8 @@ function render() {
   const selected = $('#subject-filter').value;
   $('#subject-filter').innerHTML = '<option value="">All subjects</option>' + subjects.map(s => `<option value="${escape(s)}">${escape(s)}</option>`).join('');
   if (subjects.includes(selected)) $('#subject-filter').value = selected;
-  $('#subjects').innerHTML = subjects.map(s => `<option value="${escape(s)}"></option>`).join('');
+  refreshSubjectPicker($('#chapter-subject'), $('#chapter-new-subject'));
+  refreshSubjectPicker($('#import-subject'), $('#import-new-subject'));
   renderMomentum();
   renderList();
 }
@@ -119,7 +141,7 @@ function renderList() {
     $('#chapter-list').innerHTML = [...groups].map(([name, group], i) => {
       const all = state.chapters.filter(c => c.subject === name), done = all.filter(c => completedCount(c) === 4).length;
       const percent = Math.round(all.reduce((sum,c) => sum + completedCount(c), 0) / (all.length * 4) * 100);
-      return `<section class="subject-group"><h3 class="subject-heading"><button class="subject-toggle" data-subject-toggle="${escape(name)}" aria-expanded="${!collapsedSubjects.has(name)}" aria-controls="subject-body-${i}" data-focus-key="subject-${escape(name)}"><span class="subject-chevron">${icon('chevron')}</span><span class="subject-symbol">${icon('book')}</span><span class="subject-name">${escape(name)}<small>${group.length} chapter${group.length === 1 ? '' : 's'}${group.length !== all.length ? ` shown · ${all.length} total` : ''}</small></span><span class="subject-progress"><span>${done} / ${all.length} complete</span><span class="subject-meter"><span style="width:${percent}%"></span></span></span><span class="subject-percent">${percent}%</span></button></h3><div id="subject-body-${i}" class="subject-body" ${collapsedSubjects.has(name) ? 'hidden' : ''}>${group.map(chapterMarkup).join('')}</div></section>`;
+      return `<section class="subject-group subject-color-${subjectColor(name)}"><h3 class="subject-heading"><button class="subject-toggle" data-subject-toggle="${escape(name)}" aria-expanded="${!collapsedSubjects.has(name)}" aria-controls="subject-body-${i}" data-focus-key="subject-${escape(name)}"><span class="subject-chevron">${icon('chevron')}</span><span class="subject-symbol">${icon('book')}</span><span class="subject-name">${escape(name)}<small>${group.length} chapter${group.length === 1 ? '' : 's'}${group.length !== all.length ? ` shown · ${all.length} total` : ''}</small></span><span class="subject-progress"><span>${done} / ${all.length} complete</span><span class="subject-meter"><span style="width:${percent}%"></span></span></span><span class="subject-percent">${percent}%</span></button></h3><div id="subject-body-${i}" class="subject-body" ${collapsedSubjects.has(name) ? 'hidden' : ''}>${group.map(chapterMarkup).join('')}</div></section>`;
     }).join('');
   }
   if (focused) document.querySelector(`[data-focus-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll:true });
@@ -180,19 +202,31 @@ function openChapter(chapter = null) {
   editing = chapter ? { ...chapter } : null;
   const form = $('#chapter-form'); form.reset();
   form.querySelector('.form-error').textContent = '';
-  form.elements.title.value = chapter?.title || ''; form.elements.subject.value = chapter?.subject || '';
+  form.elements.title.value = chapter?.title || '';
+  refreshSubjectPicker($('#chapter-subject'), $('#chapter-new-subject'), chapter?.subject || lastSubject);
   $('#chapter-dialog-title').textContent = chapter ? 'A little fine-tuning.' : 'A fresh chapter.';
   form.querySelector('[type=submit]').textContent = chapter ? 'Save changes' : 'Add chapter';
   $('#chapter-dialog').showModal(); form.elements.title.focus();
 }
 $('#add-btn').onclick = () => openChapter();
+$('#chapter-subject').onchange = () => {
+  refreshSubjectPicker($('#chapter-subject'), $('#chapter-new-subject'));
+  if (!$('#chapter-subject').value) $('#chapter-new-subject').focus();
+  else if (!editing) rememberSubject($('#chapter-subject').value);
+};
+$('#import-subject').onchange = () => {
+  refreshSubjectPicker($('#import-subject'), $('#import-new-subject'));
+  if (!$('#import-subject').value) $('#import-new-subject').focus();
+  else rememberSubject($('#import-subject').value);
+};
 $('#chapter-form').onsubmit = async event => {
   event.preventDefault(); const form = event.currentTarget, button = form.querySelector('[type=submit]');
   button.disabled = true; form.querySelector('.form-error').textContent = '';
   try {
-    const title = form.elements.title.value, subject = form.elements.subject.value;
+    const title = form.elements.title.value, subject = chosenSubject($('#chapter-subject'), $('#chapter-new-subject'));
+    if (!subject) throw new Error('Enter a name for the new subject.');
     if (editing) { await api(`/api/chapters/${editing.id}`, 'PATCH', { title, subject, version:editing.version }); toast('Chapter updated for everyone.'); }
-    else { const result = await api('/api/chapters', 'POST', { chapters:[{ title, subject }] }); toast(result.added ? 'A new chapter. A fresh start.' : 'This chapter is already on the board.'); }
+    else { const result = await api('/api/chapters', 'POST', { chapters:[{ title, subject }] }); rememberSubject(subject); toast(result.added ? `Chapter added to ${lastSubject}.` : 'This chapter is already on the board.'); }
     $('#chapter-dialog').close();
   } catch (error) { form.querySelector('.form-error').textContent = error.message; }
   finally { button.disabled = false; }
@@ -248,6 +282,7 @@ $('#delete-form').onsubmit = async event => {
 };
 function openImport() {
   if (!state) return toast('Wait for the board to connect.', true);
+  if ($('#import-review').hidden) refreshSubjectPicker($('#import-subject'), $('#import-new-subject'), lastSubject);
   $('#import-error').textContent = ''; $('#import-dialog').showModal();
 }
 $('#import-btn').onclick = openImport;
@@ -269,12 +304,14 @@ for (const name of ['dragenter', 'dragover']) $('#dropzone').addEventListener(na
 for (const name of ['dragleave', 'drop']) $('#dropzone').addEventListener(name, event => { event.preventDefault(); $('#dropzone').classList.remove('dragging'); });
 $('#dropzone').addEventListener('drop', event => { if (event.dataTransfer.files.length !== 1) $('#import-error').textContent = 'Please upload one file at a time.'; else importFile(event.dataTransfer.files[0]); });
 $('#save-import').onclick = async () => {
-  if (!$('#import-subject').value.trim()) { $('#import-error').textContent = 'Choose a subject so these chapters are saved together.'; $('#import-subject').focus(); return; }
+  const subject = chosenSubject($('#import-subject'), $('#import-new-subject'));
+  if (!subject) { $('#import-error').textContent = 'Enter a subject so these chapters are saved together.'; $('#import-new-subject').focus(); return; }
   const button = $('#save-import'); button.disabled = true; $('#import-error').textContent = '';
   try {
-    const chapters = $('#import-text').value.split('\n').map(title => title.trim()).filter(Boolean).map(title => ({ title, subject:$('#import-subject').value }));
+    const chapters = $('#import-text').value.split('\n').map(title => title.trim()).filter(Boolean).map(title => ({ title, subject }));
     const result = await api('/api/chapters', 'POST', { chapters });
-    $('#import-dialog').close(); $('#import-review').hidden = true; $('#import-text').value = ''; $('#import-subject').value = ''; updateImportCount();
+    rememberSubject(subject);
+    $('#import-dialog').close(); $('#import-review').hidden = true; $('#import-text').value = ''; $('#import-new-subject').value = ''; updateImportCount();
     toast(`${result.added} chapters added to ${chapters[0]?.subject.trim()}${result.skipped ? ` · ${result.skipped} duplicates skipped` : '.'}`);
   } catch (error) { $('#import-error').textContent = error.message; updateImportCount(); }
 };
