@@ -1,0 +1,20 @@
+{
+  "name": "chapterly-study-planner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A shared, no-sign-in study planner with image and PDF chapter import.",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test --test-isolation=none test/planner.test.mjs test/security.test.mjs test/database.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "1.2.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4"
+  }
+}

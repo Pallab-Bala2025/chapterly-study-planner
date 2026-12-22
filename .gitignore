@@ -1,0 +1,9 @@
+data/
+node_modules/
+.env
+.env.*
+!.env.example
+deployment-data/
+*.zip
+*.log
+test-results/
